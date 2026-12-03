@@ -87,6 +87,7 @@ byId('account').onclick = async () => {
   if (!currentUser) { pendingMovie = null; showAuth(); return; }
   try {
     await api('/api/logout', {method:'POST'});
+    closeShowtimes();
     csrf = null;
     alertDialog.close();
     await dashboard();
@@ -238,6 +239,15 @@ function row(title, detail, control) {
   if (control) item.append(control);
   return item;
 }
+function alertControls(alert) {
+  const controls = el('div', '', 'alert-controls');
+  controls.append(action('Showtimes', () => openShowtimes(alert)));
+  if (alert.active) controls.append(action('Stop', async () => {
+    await api('/api/alerts/' + alert.id, {method:'DELETE'});
+    await dashboard();
+  }));
+  return controls;
+}
 async function dashboard() {
   try { currentUser = await api('/api/me'); }
   catch { currentUser = null; }
@@ -252,7 +262,7 @@ async function dashboard() {
       [item.active ? 'Active' : 'Stopped', item.simulation ? 'Simulation' : 'Awaiting authorized feed',
         item.location, item.showDate, item.earliest.slice(0,5) + '–' + item.latest.slice(0,5) + ' IST',
         item.language, item.screeningFormat, item.theatres.split('|').length + ' theatres'].join(' · '),
-      item.active ? action('Stop', async () => { await api('/api/alerts/' + item.id,{method:'DELETE'}); await dashboard(); }) : null)));
+      alertControls(item))));
     if (!alerts.length) byId('alerts').append(el('p','Choose a movie in Discover to set your first alert.','notice'));
     byId('history').replaceChildren(...history.map(item => row(item.message, item.channel + ' · ' + item.status,
       item.booking_url ? officialLink('Open booking',item.booking_url) : null)));
@@ -330,6 +340,87 @@ async function providers() {
     }));
   } catch (error) { target.textContent = error.message; }
 }
+const availabilityLabels = {
+  NOT_OPEN:'Not open', OPEN:'Open', FAST_FILLING:'Filling fast', SOLD_OUT:'Sold out'
+};
+let showtimeStream;
+let showtimeRefresh;
+let showtimeRequest = 0;
+
+function closeShowtimes() {
+  showtimeRequest++;
+  showtimeStream?.close();
+  showtimeStream = undefined;
+  clearInterval(showtimeRefresh);
+  byId('showtimes').hidden = true;
+  byId('showtime-cards').replaceChildren();
+}
+
+function displayShowtimes(snapshot) {
+  clearInterval(showtimeRefresh);
+  const badges = [];
+  const source = byId('showtime-source');
+  source.textContent = {DEMO:'Demo data', LIVE:'Live data', UNAVAILABLE:'Live showtimes not available yet'}[snapshot.source];
+  const cards = snapshot.shows.map(show => {
+    const pill = el('span', availabilityLabels[show.availability], 'availability ' + show.availability.toLowerCase());
+    const theatre = {'demo-central':'Demo Central Cinema','demo-north':'Demo North Screens'}[show.theatre] ?? show.theatre;
+    const card = row(theatre, [show.date, show.time.slice(0,5) + ' IST', show.language, show.format, show.provider].join(' · '), pill);
+    const clock = el('small');
+    card.firstElementChild.append(clock);
+    badges.push(() => {
+      const seconds = Math.max(0, Math.floor((Date.now() - Date.parse(show.updatedAt)) / 1000));
+      const age = seconds < 60 ? 'just now' : Math.floor(seconds / 60) + ' min ago';
+      const stale = seconds >= snapshot.staleAfterSeconds;
+      clock.textContent = 'Updated ' + age + (stale ? ' · Last known status' : '');
+      pill.classList.toggle('stale', stale);
+      return stale;
+    });
+    return card;
+  });
+  byId('showtime-cards').replaceChildren(...cards);
+  if (!cards.length) byId('showtime-cards').append(el('p', snapshot.source === 'DEMO'
+    ? 'Waiting for the simulator to check your theatres.' : 'Your alert is saved. Matching showtimes will appear here when a provider feed becomes available.', 'notice'));
+  const updateClocks = () => {
+    const stale = badges.map(update => update()).some(Boolean);
+    if (snapshot.source === 'LIVE') source.textContent = stale ? 'Last known data' : 'Live data';
+  };
+  updateClocks();
+  if (badges.length) showtimeRefresh = setInterval(updateClocks, 1000);
+}
+
+async function openShowtimes(alert) {
+  closeShowtimes();
+  const request = showtimeRequest;
+  const panel = byId('showtimes');
+  const connection = byId('showtime-connection');
+  byId('showtime-title').textContent = alert.movieTitle + ' showtimes';
+  byId('showtime-source').textContent = '';
+  connection.textContent = 'Loading showtimes…';
+  panel.hidden = false;
+  location.hash = 'showtimes';
+  const url = '/api/alerts/' + alert.id + '/showtimes';
+  try {
+    const current = await api(url);
+    if (request !== showtimeRequest) return;
+    displayShowtimes(current);
+    const stream = new EventSource(url + '/stream');
+    showtimeStream = stream;
+    stream.onopen = () => { if (request === showtimeRequest) connection.textContent = 'Updates connected'; };
+    stream.addEventListener('showtimes', event => {
+      if (request === showtimeRequest) displayShowtimes(JSON.parse(event.data));
+    });
+    stream.onerror = () => {
+      if (request !== showtimeRequest) return;
+      connection.textContent = stream.readyState === EventSource.CLOSED
+        ? 'Updates disconnected. Open Showtimes again to reconnect.' : 'Reconnecting to updates…';
+    };
+  } catch (error) {
+    if (request === showtimeRequest) connection.textContent = error.message;
+  }
+}
+byId('close-showtimes').onclick = () => { closeShowtimes(); location.hash = 'dashboard'; };
+
+
 providers();
 movies();
 dashboard();

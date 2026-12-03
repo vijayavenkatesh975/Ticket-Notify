@@ -25,3 +25,7 @@ The TMDB, Google Places, Telegram, SMTP, Twilio and Web Push implementations req
 The tests exercised CSRF, authentication, authorization, account isolation and the push destination restrictions. The implementation uses hashed passwords, session cookies, a Content Security Policy, expiring one-time linking challenges and a delivery claim lease. The deployment instructions cover TLS, proxy rate limits and secret handling. Dependency vulnerability scanning and penetration testing were outside the verification performed.
 
 Docker and GitHub Actions configuration are included. The PostgreSQL test used a local PostgreSQL process. The Docker image and hosted deployment require a Docker or CI environment.
+
+## Showtime snapshots and live updates
+
+Java 21 verification covered Flyway V2, all four persisted demo states, SSE snapshot authentication, freshness metadata and one notification per theatre. Chrome verified both theatre cards moving from Not open to Open over SSE without a page reload. The in-app notifications remained available after closing the showtimes view.

@@ -44,7 +44,7 @@ interface Alerts extends JpaRepository<Alert, Long> {
 }
 
 record Showing(String provider, String id, long movieId, String theatre, LocalDate date,
-               LocalTime time, String language, String format, boolean available, String bookingUrl) {}
+               LocalTime time, String language, String format, Availability availability, String bookingUrl) {}
 
 interface BookingProvider {
     String name();
@@ -64,13 +64,17 @@ final class Simulator implements BookingProvider {
     public String homepage() { return ""; }
 
     public List<Showing> check(Alert alert, Instant now) {
-        if (!alert.simulation || now.isBefore(alert.createdAt.plusSeconds(15))) return List.of();
+        if (!alert.simulation) return List.of();
+        long age = Duration.between(alert.createdAt, now).toSeconds();
+        Availability availability = age < 15 ? Availability.NOT_OPEN
+            : age < 75 ? Availability.OPEN
+            : age < 135 ? Availability.FAST_FILLING : Availability.SOLD_OUT;
         LocalTime time = alert.earliest.plusSeconds(
             Duration.between(alert.earliest, alert.latest).toSeconds() / 2);
         return Arrays.stream(alert.theatres.split("\\|")).map(theatre -> new Showing(name(),
             alert.id + "/" + theatre + "/" + alert.showDate + "/" + time, alert.movieId, theatre,
             alert.showDate, time, alert.language.equals("Any") ? "Hindi" : alert.language,
-            alert.screeningFormat.equals("Any") ? "2D" : alert.screeningFormat, true, null)).toList();
+            alert.screeningFormat.equals("Any") ? "2D" : alert.screeningFormat, availability, null)).toList();
     }
 }
 
@@ -85,13 +89,15 @@ class Booking {
     private final Alerts alerts;
     private final JdbcTemplate jdbc;
     private final TransactionTemplate transaction;
+    private final ShowtimeStore showtimes;
     private final Map<String, String> health = new java.util.concurrent.ConcurrentHashMap<>();
 
     Booking(Alerts alerts, JdbcTemplate jdbc, TransactionTemplate transaction, Environment env,
-            List<BookingProvider> integrations) {
+            List<BookingProvider> integrations, ShowtimeStore showtimes) {
         this.alerts = alerts;
         this.jdbc = jdbc;
         this.transaction = transaction;
+        this.showtimes = showtimes;
         List<BookingProvider> configured = new ArrayList<>(integrations);
         configured.addAll(List.of(
             new OfficialProvider("BookMyShow", "https://in.bookmyshow.com/"),
@@ -103,7 +109,11 @@ class Booking {
     }
 
     static boolean matches(Alert alert, Showing show, Instant now) {
-        return show.available() && alert.simulation == show.provider().equals("Simulator")
+        return show.availability().bookable() && fits(alert, show, now);
+    }
+
+    private static boolean fits(Alert alert, Showing show, Instant now) {
+        return alert.simulation == show.provider().equals("Simulator")
             && alert.movieId == show.movieId() && alert.showDate.equals(show.date())
             && Arrays.asList(alert.theatres.split("\\|")).contains(show.theatre())
             && !show.time().isBefore(alert.earliest) && !show.time().isAfter(alert.latest)
@@ -121,7 +131,7 @@ class Booking {
                     continue;
                 try {
                     for (Showing show : provider.check(alert, now))
-                        if (matches(alert, show, now)) enqueue(alert, show, now);
+                        if (fits(alert, show, now)) recordShowing(alert, show, now);
                     health.put(provider.name(), "OK " + Instant.now());
                 } catch (RuntimeException failure) {
                     health.put(provider.name(), "ERROR " + Instant.now());
@@ -131,7 +141,7 @@ class Booking {
         }
     }
 
-    private void enqueue(Alert alert, Showing show, Instant now) {
+    private void recordShowing(Alert alert, Showing show, Instant now) {
         String key = Delivery.digest(show.provider() + "/" + show.id());
         String message = (alert.simulation ? "[SIMULATION] " : "") + alert.movieTitle + " · "
             + show.date() + " " + show.time() + " IST · " + show.language() + " · " + show.format()
@@ -142,6 +152,8 @@ class Booking {
             Boolean active = jdbc.queryForObject("select active from booking_alerts where id=? for update",
                 Boolean.class, alert.id);
             if (!Boolean.TRUE.equals(active)) return;
+            showtimes.record(alert.id, key, show, now);
+            if (!show.availability().bookable()) return;
             for (String channel : channels) {
                 if (jdbc.queryForObject("select count(*) from notifications where alert_id=? and event_key=? and channel=?",
                     Integer.class, alert.id, key, channel) != 0) continue;

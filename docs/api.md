@@ -15,6 +15,8 @@ JSON uses camelCase on application records. History and delivery summary rows us
 | GET /api/alerts | Account | Up to 100 most recent alerts |
 | POST /api/alerts | Account | Preferences below, 201 |
 | DELETE /api/alerts/{id} | Account | Stop an owned alert, 204 |
+| GET /api/alerts/{id}/showtimes | Alert owner | Database snapshot of future matches, source and freshness threshold |
+| GET /api/alerts/{id}/showtimes/stream | Alert owner | SSE initial snapshot and subsequent showtimes events |
 | GET /api/notifications | Account | Up to 100 most recent notifications |
 | GET /api/links | Account | Available channels and public subscription details |
 | POST /api/links/{channel}/start | Account | EMAIL, SMS or TELEGRAM. Supply phone for SMS. |

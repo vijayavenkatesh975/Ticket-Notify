@@ -47,6 +47,17 @@ class WorkflowTest {
             .content(json.writeValueAsString(mutable))).andExpect(status().isCreated()).andReturn()
             .getResponse().getContentAsString();
         long id = json.readTree(saved).path("id").asLong();
+        String showtimes = "/api/alerts/" + id + "/showtimes";
+        mvc.perform(get(showtimes).session(stranger)).andExpect(status().isNotFound());
+        mvc.perform(get(showtimes + "/stream").session(stranger)).andExpect(status().isNotFound());
+        booking.poll();
+        mvc.perform(get(showtimes).session(owner)).andExpect(status().isOk())
+            .andExpect(jsonPath("$.source").value("DEMO"))
+            .andExpect(jsonPath("$.shows[0].availability").value("NOT_OPEN"));
+        var stream = mvc.perform(get(showtimes + "/stream").session(owner))
+            .andExpect(request().asyncStarted()).andReturn();
+        assertThat(stream.getResponse().getContentAsString()).contains("event:showtimes", "NOT_OPEN");
+
         mvc.perform(get("/api/admin").session(owner)).andExpect(status().isForbidden());
         mvc.perform(delete("/api/alerts/" + id).session(stranger).with(csrf())).andExpect(status().isNotFound());
         jdbc.update("update booking_alerts set created_at=? where id=?",
@@ -56,6 +67,16 @@ class WorkflowTest {
         mvc.perform(get("/api/notifications").session(owner)).andExpect(status().isOk())
             .andExpect(jsonPath("$.length()").value(2))
             .andExpect(jsonPath("$[0].message").value(org.hamcrest.Matchers.startsWith("[SIMULATION]")));
+        mvc.perform(get(showtimes).session(owner)).andExpect(jsonPath("$.shows[0].availability").value("OPEN"));
+        jdbc.update("update booking_alerts set created_at=? where id=?",
+            java.sql.Timestamp.from(Instant.now().minusSeconds(100)), id);
+        booking.poll();
+        mvc.perform(get(showtimes).session(owner)).andExpect(jsonPath("$.shows[0].availability").value("FAST_FILLING"));
+        jdbc.update("update booking_alerts set created_at=? where id=?",
+            java.sql.Timestamp.from(Instant.now().minusSeconds(160)), id);
+        booking.poll();
+        mvc.perform(get(showtimes).session(owner)).andExpect(jsonPath("$.shows[0].availability").value("SOLD_OUT"));
+        mvc.perform(get("/api/notifications").session(owner)).andExpect(jsonPath("$.length()").value(2));
         mvc.perform(get("/api/notifications").session(stranger)).andExpect(jsonPath("$.length()").value(0));
         mvc.perform(delete("/api/alerts/" + id).session(owner).with(csrf())).andExpect(status().isNoContent());
         mvc.perform(get("/api/alerts").session(owner)).andExpect(jsonPath("$[0].active").value(false));
@@ -77,11 +98,11 @@ class WorkflowTest {
         alert.latest = LocalTime.of(14, 0);
         alert.language = "Hindi";
         alert.screeningFormat = "2D";
-        Showing match = new Showing("Simulator", "1", -1, "b", alert.showDate, alert.latest, "Hindi", "2D", true, null);
+        Showing match = new Showing("Simulator", "1", -1, "b", alert.showDate, alert.latest, "Hindi", "2D", Availability.OPEN, null);
         Instant show = alert.showDate.atTime(alert.latest).atZone(Catalog.INDIA).toInstant();
         assertThat(Booking.matches(alert, match, show.minusSeconds(1))).isTrue();
         assertThat(Booking.matches(alert, match, show)).isFalse();
-        Showing wrongLanguage = new Showing("Simulator", "1", -1, "b", alert.showDate, alert.latest, "Tamil", "2D", true, null);
+        Showing wrongLanguage = new Showing("Simulator", "1", -1, "b", alert.showDate, alert.latest, "Tamil", "2D", Availability.OPEN, null);
         assertThat(Booking.matches(alert, wrongLanguage, show.minusSeconds(1))).isFalse();
     }
 

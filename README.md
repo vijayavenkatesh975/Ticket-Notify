@@ -19,7 +19,7 @@ mvn clean verify
 java -jar target/ticketnotify-1.0.0.jar --spring.profiles.active=demo --server.address=127.0.0.1
 ```
 
-Open [the localhost app](http://localhost:8080). Choose a fictional film, register with a test address, search for a location, select one or more demo theatres, and choose tomorrow’s date. Save the simulated alert and refresh My alerts after roughly 45 seconds. Each theatre should yield one in-app notification even after repeated polls. The demo uses an in-memory H2 database and resets on restart.
+Open [the localhost app](http://localhost:8080). Choose a fictional film, register with a test address, search for a location, select one or more demo theatres, and choose tomorrow’s date. Save the simulated alert and open **My alerts → Showtimes**. The four demo statuses progress automatically from Not open to Open, Filling fast and Sold out. Each theatre yields one in-app notification after opening. Refresh My alerts to retrieve the latest notification history. The demo uses an in-memory H2 database and resets on restart.
 
 ## Run with PostgreSQL
 
