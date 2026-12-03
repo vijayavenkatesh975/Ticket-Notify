@@ -170,6 +170,8 @@ class Links {
     private final JdbcTemplate jdbc;
     private final TransactionTemplate transaction;
     private final SecureRandom random = new SecureRandom();
+    private final org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder otpEncoder =
+        new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder();
 
     Links(Delivery delivery, AlertApi users, JdbcTemplate jdbc, TransactionTemplate transaction) {
         this.delivery = delivery;
@@ -205,7 +207,10 @@ class Links {
             }
             default -> throw new ResponseStatusException(HttpStatus.NOT_FOUND);
         };
-        String code = HexFormat.of().formatHex(random.generateSeed(channel.equals("TELEGRAM") ? 24 : 6));
+        boolean telegram = channel.equals("TELEGRAM");
+        String code = telegram ? HexFormat.of().formatHex(random.generateSeed(24))
+            : String.format(Locale.ROOT, "%06d", random.nextInt(1_000_000));
+        String hash = telegram ? Delivery.digest(code) : otpEncoder.encode(code);
         transaction.executeWithoutResult(status -> {
             jdbc.queryForObject("select id from accounts where id=? for update", Long.class, account.id);
             if (jdbc.queryForObject("""
@@ -213,8 +218,9 @@ class Links {
                 """, Integer.class, account.id, channel, Timestamp.from(Instant.now().plusSeconds(540))) > 0)
                 throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "Try again in a minute");
             jdbc.update("delete from link_challenges where account_id=? and channel=?", account.id, channel);
-            jdbc.update("insert into link_challenges values (?,?,?,?,?)", account.id, channel,
-                Delivery.digest(code), destination, Timestamp.from(Instant.now().plusSeconds(600)));
+            jdbc.update("""
+                insert into link_challenges(account_id,channel,code_hash,destination,expires_at) values (?,?,?,?,?)
+                """, account.id, channel, hash, destination, Timestamp.from(Instant.now().plusSeconds(600)));
         });
         try {
             switch (channel) {
@@ -223,7 +229,7 @@ class Links {
                 default -> { return Map.of("url", "https://t.me/" + delivery.setting("TELEGRAM_BOT") + "?start=" + code); }
             }
         } catch (RuntimeException failure) {
-            jdbc.update("delete from link_challenges where code_hash=?", Delivery.digest(code));
+            jdbc.update("delete from link_challenges where code_hash=?", hash);
             throw unavailable();
         }
         return Map.of("message", "Verification code sent.");
@@ -233,10 +239,36 @@ class Links {
 
     @PostMapping("/{channel}/confirm") @ResponseStatus(HttpStatus.NO_CONTENT)
     void confirm(Principal principal, @PathVariable String channel, @RequestBody Code input) {
-        if (!Set.of("EMAIL", "SMS").contains(channel) || input.code == null || !input.code.matches("[a-f0-9]{12}"))
+        if (!Set.of("EMAIL", "SMS").contains(channel) || input.code == null || !input.code.matches("[0-9]{6}|[a-f0-9]{12}"))
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid verification code");
-        if (!consume(channel, input.code, users.account(principal).id, null))
+        long account = users.account(principal).id;
+        boolean confirmed = input.code.length() == 6 ? consumeOtp(channel, input.code, account)
+            : consume(channel, input.code, account, null);
+        if (!confirmed)
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid or expired code");
+    }
+
+    private boolean consumeOtp(String channel, String code, long account) {
+        return Boolean.TRUE.equals(transaction.execute(status -> {
+            jdbc.queryForObject("select id from accounts where id=? for update", Long.class, account);
+            var rows = jdbc.queryForList("""
+                select code_hash,destination,attempts from link_challenges
+                where account_id=? and channel=? and expires_at>current_timestamp
+                """, account, channel);
+            if (rows.isEmpty()) return false;
+            var challenge = rows.getFirst();
+            String hash = (String) challenge.get("code_hash");
+            if (((Number) challenge.get("attempts")).intValue() >= 5 || !hash.startsWith("$2")) return false;
+            if (!otpEncoder.matches(code, hash)) {
+                jdbc.update("update link_challenges set attempts=attempts+1 where account_id=? and channel=?",
+                    account, channel);
+                return false;
+            }
+            jdbc.update("delete from link_challenges where account_id=? and channel=?", account, channel);
+            if (channel.equals("EMAIL")) jdbc.update("update accounts set email_verified=true where id=?", account);
+            else jdbc.update("update accounts set phone=? where id=?", challenge.get("destination"), account);
+            return true;
+        }));
     }
 
     boolean consume(String channel, String code, Long account, String chat) {

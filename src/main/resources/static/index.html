@@ -5,17 +5,22 @@
 <title>TicketNotify — Movie booking alerts</title><link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script>
 </head>
 <body>
-<header class="top"><div class="shell nav"><a class="brand" href="/"><span class="mark" aria-hidden="true">◉</span> Ticket<span>Notify</span></a><nav aria-label="Main"><a href="#discover">Discover</a><a href="#dashboard">My alerts</a></nav><button id="account" class="outline">Sign in</button></div></header>
+<header class="top"><div class="shell nav"><a class="brand" href="/"><span class="mark" aria-hidden="true">◉</span> Ticket<span>Notify</span></a><nav aria-label="Main"><a href="#discover">Discover</a><a href="#dashboard">My alerts</a><a href="#notification-settings">Notifications</a></nav><button id="account" class="outline">Sign in</button></div></header>
 <main>
 <section class="hero" id="hero"><div class="shell hero-content"><p class="eyebrow">MOVIE BOOKING ALERTS ACROSS INDIA</p><h1>Be first in line<span>.</span></h1><p>Pick your film, theatres and preferred showtimes. We’ll let you know when a matching booking opens.</p><a class="button" href="#discover">Explore movies</a></div></section>
 <div class="shell">
+<section class="section location-panel" id="local-cinemas">
+<div class="section-head"><div><p class="eyebrow">CINEMAS NEAR YOU</p><h2>Set your location</h2></div><button id="use-location" class="outline">Use my location</button></div>
+<form id="cinema-search" class="search"><label class="sr-only" for="cinema-area">City or neighbourhood</label><input id="cinema-area" required minlength="2" maxlength="130" placeholder="City or neighbourhood"><button class="outline">Find cinemas</button></form>
+<p id="cinema-status" class="muted" role="status">Search an area to see cinemas and select up to ten for your next alert.</p>
+<div id="cinema-results" class="cinema-results"></div></section>
 <section id="discover" class="section"><div class="section-head"><div><p class="eyebrow">THE MOVIE GUIDE</p><h2>Discover films</h2></div><form id="search" class="search"><label class="sr-only" for="query">Search movies</label><input id="query" name="q" type="search" maxlength="100" placeholder="Search for a movie"><button class="outline">Search</button></form></div>
-<div class="tabs" aria-label="Movie categories"><button data-mode="trending" aria-pressed="true">Trending</button><button data-mode="upcoming" aria-pressed="false">Upcoming in India</button><button data-mode="recent" aria-pressed="false">Recent India releases</button></div>
+<div class="tabs" aria-label="Movie categories"><button data-mode="now" aria-pressed="true">Now Showing</button><button data-mode="upcoming" aria-pressed="false">Opening Soon</button><button data-mode="trending" aria-pressed="false">Trending</button><label class="catalog-language">Original language<select id="catalog-language"><option value="">All languages</option><option value="hi">Hindi</option><option value="en">English</option><option value="te">Telugu</option><option value="ta">Tamil</option><option value="ml">Malayalam</option><option value="kn">Kannada</option><option value="mr">Marathi</option><option value="bn">Bengali</option></select></label></div>
 <p id="catalog-status" class="muted" role="status"></p><div id="movies" class="movies"></div><p class="credit">This product uses the TMDB API but is not endorsed or certified by TMDB.</p></section>
 <section id="dashboard" class="section"><div class="section-head"><div><p class="eyebrow">YOUR WATCHLIST</p><h2>My alerts</h2></div><button id="refresh" class="outline" hidden>Refresh dashboard</button></div>
 <p id="signed-out" class="notice">Sign in to create alerts and see notification history.</p>
 <div id="signed-in" hidden><div id="alerts" class="stack"></div><h3>Notification history</h3><div id="history" class="stack"></div>
-<h3>Notification channels</h3><p class="muted">Link a channel to use it on new alerts. Every match also appears in your history.</p><div id="links" class="stack"></div><p id="link-status" role="status"></p></div></section>
+<h3 id="notification-settings">Notification settings</h3><p class="muted">Telegram uses a bot link. Email and SMS verify your destination with a code. Browser push asks for permission on this device. Every match also appears in your history.</p><div id="links" class="stack"></div><p id="link-status" role="status"></p></div></section>
 <section id="showtimes" class="section" hidden>
 <div class="section-head"><div><h2 id="showtime-title">Showtimes</h2><p id="showtime-source" class="showtime-source"></p></div><button id="close-showtimes" class="outline">Close showtimes</button></div>
 <p id="showtime-connection" class="muted" role="status"></p><div id="showtime-cards" class="stack" aria-live="polite"></div>
@@ -35,9 +40,9 @@
 <div class="field-row"><label>City, locality or state<input id="location-search" maxlength="130" placeholder="e.g. Kochi, Kerala"></label><button type="button" class="outline" id="find-location">Find locations</button></div>
 <p id="location-status" class="muted" role="status"></p><label>Location<select id="location" required><option value="">Find and select a location</option></select></label>
 <fieldset><legend>Preferred theatres</legend><div id="theatres" class="checks">Select a location to find theatres.</div></fieldset>
-<div class="fields"><label>Show date (IST)<input name="showDate" type="date" required></label><label>From (IST)<input name="earliest" type="time" value="09:00" required></label><label>Until (IST)<input name="latest" type="time" value="23:00" required></label>
-<label>Language<select name="language"></select></label><label>Screening format<select name="screeningFormat"></select></label></div>
-<fieldset><legend>Also notify me via</legend><div id="channels" class="checks"></div></fieldset>
+<div class="fields"><label>Time slot<select id="time-slot"><option value="">Custom</option><option value="05:00,09:59">Early morning / FDFS window</option><option value="10:00,11:59">Morning</option><option value="12:00,15:59">Matinee</option><option value="16:00,20:59">Evening</option><option value="21:00,23:59">Night</option></select></label><label>Show date (IST)<input name="showDate" type="date" required></label><label>From (IST)<input name="earliest" type="time" value="09:00" required></label><label>Until (IST)<input name="latest" type="time" value="23:00" required></label>
+<label>Language<select name="language"></select></label><label>Screening format<select name="screeningFormat"></select></label><label>Seat type<select name="seatType"></select></label></div><p class="muted preference-note">Seat categories depend on the cinema and booking feed. FDFS is a time preference. Exact seats are chosen on the official booking site.</p>
+<fieldset><legend>Also notify me via</legend><div id="channels" class="checks"></div><button type="button" id="open-notification-settings" class="text-button">Manage notification channels</button></fieldset>
 <label id="simulation-label" class="check"><input type="checkbox" name="simulation"> Use simulated bookings</label>
 <p id="alert-status" role="status"></p><button class="button">Save alert</button></form></dialog>
 </body></html>

@@ -24,9 +24,9 @@ flowchart LR
 | booking_alerts | Account foreign key, film, user-entered locality, theatre identifiers, India-local date and time range, preferences and status |
 | notifications | Alert foreign key, provider event fingerprint, channel, booking URL, status, attempts and due time |
 | showtime_snapshots | Latest observed provider state for a matched show, keyed by alert and event fingerprint |
-| link_challenges | Account and channel key, unique SHA-256 code digest, temporary destination and expiration |
+| link_challenges | Account and channel key, hashed one-time code, temporary destination, expiration and failed-attempt counter |
 
-The [Flyway migration](../src/main/resources/db/migration/V1__initial.sql) defines constraints and indexes. Account-scoped queries enforce ownership. Public responses exclude password hashes and channel destinations. Short-lived challenge codes are consumed once under the account row lock.
+The [Flyway migration](../src/main/resources/db/migration/V1__initial.sql) defines constraints and indexes. Account-scoped queries enforce ownership. Public responses exclude password hashes and channel destinations. Short-lived challenges are consumed once under the account row lock. Email and SMS codes are generated with a secure random source, stored as BCrypt hashes, and limited to five incorrect attempts per challenge. Telegram link tokens retain their longer random format.
 
 ## Provider contract
 
@@ -45,3 +45,4 @@ Provider health records the latest check outcome in memory. Inactive or expired 
 Flyway V2 adds the snapshot table. Each poll records the latest observed state for a future matching show, including unavailable states, in the same transaction that enqueues a first bookable match. A provider failure leaves the last observation available with its original timestamp. Unobserved inventory stays unavailable.
 
 The showtimes view reads PostgreSQL or the demo database. An authenticated SSE connection sends an initial snapshot and updates when stored observations change. It times out after one minute to recheck authentication and the browser reconnects automatically. Reverse proxies must allow streaming responses and disable buffering for the SSE route. Demo inventory progresses from Not open to Open at 15 seconds, Filling fast at 75 seconds and Sold out at 135 seconds after the alert is created. The next worker check records each change.
+The catalogue uses TMDB release metadata for India and supports original-language filters. Browser location is permission-based and rounded before submitting coordinates for theatre discovery. V3 adds alert seat preferences and provider-reported seat types to showtime snapshots. Any seat remains the default for existing alerts. A specific seat preference only triggers when the provider explicitly reports that category. V4 adds the OTP attempt counter.

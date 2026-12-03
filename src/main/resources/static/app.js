@@ -4,7 +4,7 @@ const byId = id => document.getElementById(id);
 const auth = byId('auth-dialog');
 const alertDialog = byId('alert-dialog');
 const alertForm = byId('alert-form');
-let currentUser, selectedMovie, pendingMovie, csrf, registration = false, mode = 'trending';
+let currentUser, selectedMovie, pendingMovie, csrf, registration = false, mode = 'now';
 let providerList = [], movieRequest = 0, locationRequest = 0, theatreRequest = 0;
 const channelNames = {EMAIL:'Email', SMS:'SMS', TELEGRAM:'Telegram', PUSH:'Browser push'};
 const indianDate = () => new Intl.DateTimeFormat('sv-SE', {timeZone:'Asia/Kolkata'}).format(new Date());
@@ -102,11 +102,12 @@ async function movies() {
   status.textContent = 'Loading films…';
   try {
     const q = byId('query').value.trim();
-    const result = await api('/api/catalog/movies?' + new URLSearchParams({mode,q}));
+    const language = byId('catalog-language').value;
+    const result = await api('/api/catalog/movies?' + new URLSearchParams({mode,q,language}));
     if (request !== movieRequest) return;
     status.textContent = result.status + ' · ' + result.message;
     grid.replaceChildren(...result.items.map(renderMovie));
-    if (!result.items.length) grid.append(el('p', q ? 'No films match your search.' : 'No films to display.', 'notice'));
+    if (!result.items.length) grid.append(el('p', q ? 'No films match your search.' : 'No films match these catalog filters.', 'notice'));
     const backdrop = result.items.find(movie => movie.backdrop)?.backdrop;
     byId('hero').querySelector('.hero-art')?.remove();
     if (backdrop) {
@@ -124,7 +125,9 @@ function renderMovie(movie) {
   const poster = movie.image ? el('img', '', 'poster') : el('div', movie.title, 'poster');
   if (movie.image) { poster.src = movie.image; poster.alt = ''; poster.loading = 'lazy'; }
   const body = el('div', '', 'movie-body');
-  body.append(el('h3', movie.title), el('p', [movie.date, movie.language?.toUpperCase()].filter(Boolean).join(' · ')));
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(movie.date) && Number.isFinite(Date.parse(movie.date)) ? new Intl.DateTimeFormat('en-IN', {day:'numeric', month:'short', year:'numeric', timeZone:'UTC'})
+    .format(new Date(movie.date + 'T00:00:00Z')) : '';
+  body.append(el('h3', movie.title), el('p', [date, movie.language?.toUpperCase()].filter(Boolean).join(' · ')));
   if (movie.overview) {
     const detail = el('details');
     detail.append(el('summary', 'Synopsis'), el('p', movie.overview));
@@ -137,6 +140,7 @@ function renderMovie(movie) {
   card.append(poster, body);
   return card;
 }
+byId('catalog-language').onchange = movies;
 byId('search').onsubmit = event => { event.preventDefault(); movies(); };
 document.querySelectorAll('[data-mode]').forEach(button => button.onclick = () => {
   mode = button.dataset.mode;
@@ -145,7 +149,8 @@ document.querySelectorAll('[data-mode]').forEach(button => button.onclick = () =
   movies();
 });
 const languages = ['Any','Hindi','English','Tamil','Telugu','Malayalam','Kannada','Bengali','Marathi','Gujarati','Punjabi','Odia','Assamese'];
-const formats = ['Any','2D','3D','IMAX','4DX','Dolby Cinema'];
+const formats = ['Any','2D','3D','IMAX','4DX','Dolby Cinema','Dolby Atmos'];
+const seatTypes = ['Any','Standard','Premium','Recliner','Accessible'];
 const linked = channel => currentUser?.[({EMAIL:'emailVerified',SMS:'sms',TELEGRAM:'telegram',PUSH:'push'})[channel]];
 function checkbox(label, name, value) {
   const row = el('label','', 'check');
@@ -171,6 +176,17 @@ function openAlert(movie) {
   alertForm.elements.showDate.value = indianDate();
   alertForm.elements.language.replaceChildren(...languages.map(value => option(value)));
   alertForm.elements.screeningFormat.replaceChildren(...formats.map(value => option(value)));
+  alertForm.elements.seatType.replaceChildren(...seatTypes.map(value => option(value)));
+  if (preferredCinemas.size) {
+    byId('location-search').value = preferredLocation;
+    byId('location').add(option(preferredLocation));
+    byId('location').selectedIndex = 1;
+    byId('theatres').replaceChildren(...Array.from(preferredCinemas.values(), cinema => {
+      const label = checkbox(cinema.name, 'theatres', cinema.id);
+      label.firstElementChild.checked = true;
+      return label;
+    }));
+  }
   byId('channels').replaceChildren(...Object.keys(channelNames).filter(linked)
     .map(channel => checkbox(channelNames[channel], 'channels', channel)));
   if (!byId('channels').children.length) byId('channels').textContent = 'In-app history only. Link a channel in My alerts.';
@@ -261,7 +277,7 @@ async function dashboard() {
     byId('alerts').replaceChildren(...alerts.map(item => row(item.movieTitle,
       [item.active ? 'Active' : 'Stopped', item.simulation ? 'Simulation' : 'Awaiting authorized feed',
         item.location, item.showDate, item.earliest.slice(0,5) + '–' + item.latest.slice(0,5) + ' IST',
-        item.language, item.screeningFormat, item.theatres.split('|').length + ' theatres'].join(' · '),
+        item.language, item.screeningFormat, item.seatType === 'Any' ? 'Any seat' : item.seatType, item.theatres.split('|').length + ' theatres'].join(' · '),
       alertControls(item))));
     if (!alerts.length) byId('alerts').append(el('p','Choose a movie in Discover to set your first alert.','notice'));
     byId('history').replaceChildren(...history.map(item => row(item.message, item.channel + ' · ' + item.status,
@@ -286,7 +302,10 @@ function renderLinks(config) {
       target.append(row(name, 'Linked', action('Unlink', async () => {
         await api('/api/links/' + channel, {method:'DELETE'}); await dashboard();
       })));
-    } else if (!configured) target.append(row(name,'Unavailable'));
+    } else if (!configured) {
+      const setup = {EMAIL:'SMTP', SMS:'SMS provider', TELEGRAM:'Telegram bot', PUSH:'Web Push keys'}[channel];
+      target.append(row(name,'Unavailable · ' + setup + ' setup required'));
+    }
     else if (channel === 'PUSH') target.append(row(name, 'Subscribe on this browser', action('Enable', async () => {
       if (!('serviceWorker' in navigator) || !('PushManager' in window)) throw new Error('This browser does not support web push.');
       const worker = await navigator.serviceWorker.register('/sw.js');
@@ -300,7 +319,7 @@ function renderLinks(config) {
     })));
     else if (channel === 'TELEGRAM') {
       const controls = el('div');
-      controls.append(action('Get link', async () => {
+      controls.append(action('Connect Telegram', async () => {
         const result = await api('/api/links/TELEGRAM/start',{method:'POST'});
         controls.replaceChildren(officialLink('Open Telegram and tap Start',result.url));
         byId('link-status').textContent = 'After tapping Start in Telegram, refresh the dashboard.';
@@ -316,7 +335,7 @@ function renderLinks(config) {
       controls.append(action('Send code', async () => {
         const result = await api('/api/links/' + channel + '/start',{method:'POST', body:{phone:input.value}});
         byId('link-status').textContent = result.message;
-        const code = el('input'); code.placeholder = 'Verification code'; code.setAttribute('aria-label','Verification code');
+        const code = el('input'); code.placeholder = 'Six-digit code'; code.inputMode = 'numeric'; code.autocomplete = 'one-time-code'; code.setAttribute('aria-label','Verification code');
         controls.replaceChildren(code, action('Confirm', async () => {
           await api('/api/links/' + channel + '/confirm',{method:'POST',body:{code:code.value.trim()}});
           byId('link-status').textContent = name + ' linked.';
@@ -364,7 +383,7 @@ function displayShowtimes(snapshot) {
   const cards = snapshot.shows.map(show => {
     const pill = el('span', availabilityLabels[show.availability], 'availability ' + show.availability.toLowerCase());
     const theatre = {'demo-central':'Demo Central Cinema','demo-north':'Demo North Screens'}[show.theatre] ?? show.theatre;
-    const card = row(theatre, [show.date, show.time.slice(0,5) + ' IST', show.language, show.format, show.provider].join(' · '), pill);
+    const card = row(theatre, [show.date, show.time.slice(0,5) + ' IST', show.language, show.format, show.seatTypes?.length ? show.seatTypes.join(', ') : 'Seat types unavailable', show.provider].join(' · '), pill);
     const clock = el('small');
     card.firstElementChild.append(clock);
     badges.push(() => {
@@ -419,6 +438,90 @@ async function openShowtimes(alert) {
   }
 }
 byId('close-showtimes').onclick = () => { closeShowtimes(); location.hash = 'dashboard'; };
+
+
+const preferredCinemas = new Map();
+let preferredLocation = '';
+let cinemaSearchRequest = 0;
+const cinemaStatus = byId('cinema-status');
+
+function appendMapLink(container, cinema) {
+  if (!cinema.mapUrl) return;
+  try {
+    const url = new URL(cinema.mapUrl);
+    if (url.protocol === 'https:' && ['maps.google.com','www.google.com','maps.app.goo.gl'].includes(url.hostname))
+      container.append(officialLink('View on map', url.href));
+  } catch { /* The discovery result can omit an invalid map link. */ }
+}
+
+async function findNearbyCinemas(query, location, request) {
+  try {
+    const result = await api('/api/catalog/places?' + new URLSearchParams({kind:'theatre', ...query}));
+    if (request !== cinemaSearchRequest) return;
+    preferredLocation = location;
+    cinemaStatus.textContent = result.status + ' · ' + result.message
+      + (result.items.length ? '' : ' No cinemas found for this search.');
+    byId('cinema-results').replaceChildren(...result.items.map(cinema => {
+      const card = el('div', '', 'cinema-card');
+      const choice = checkbox(cinema.name, 'preferred-cinema', cinema.id);
+      choice.firstElementChild.onchange = event => {
+        if (!event.target.checked) preferredCinemas.delete(cinema.id);
+        else if (preferredCinemas.size < 10) preferredCinemas.set(cinema.id, cinema);
+        else {
+          event.target.checked = false;
+          cinemaStatus.textContent = 'Choose at most ten cinemas for your next alert.';
+          return;
+        }
+        cinemaStatus.textContent = result.status + ' · ' + result.message + ' ' + preferredCinemas.size + ' selected.';
+      };
+      card.append(choice, el('small', cinema.address));
+      appendMapLink(card, cinema);
+      return card;
+    }));
+  } catch (error) {
+    if (request === cinemaSearchRequest) cinemaStatus.textContent = error.message;
+  }
+}
+function startCinemaSearch() {
+  preferredCinemas.clear();
+  byId('cinema-results').replaceChildren();
+  cinemaStatus.textContent = 'Finding cinemas…';
+  return ++cinemaSearchRequest;
+}
+byId('cinema-search').onsubmit = event => {
+  event.preventDefault();
+  const q = byId('cinema-area').value.trim();
+  if (q.length < 2) return;
+  findNearbyCinemas({q}, q, startCinemaSearch());
+};
+byId('use-location').onclick = () => {
+  if (!navigator.geolocation) {
+    cinemaStatus.textContent = 'Location access is unavailable. Enter a city or neighbourhood.';
+    return;
+  }
+  const request = startCinemaSearch();
+  cinemaStatus.textContent = 'Waiting for location permission…';
+  navigator.geolocation.getCurrentPosition(({coords}) => {
+    if (request !== cinemaSearchRequest) return;
+    findNearbyCinemas({q:'Near me',lat:coords.latitude.toFixed(3),lon:coords.longitude.toFixed(3)},
+      'Nearby cinemas', request);
+  }, () => {
+    if (request === cinemaSearchRequest) cinemaStatus.textContent = 'Could not get your location. Enter a city or neighbourhood instead.';
+  }, {timeout:10000,maximumAge:300000});
+};
+byId('time-slot').onchange = event => {
+  if (!event.target.value) return;
+  const [earliest,latest] = event.target.value.split(',');
+  alertForm.elements.earliest.value = earliest;
+  alertForm.elements.latest.value = latest;
+};
+for (const name of ['earliest','latest']) alertForm.elements[name].addEventListener('input', () => {
+  byId('time-slot').value = '';
+});
+byId('open-notification-settings').onclick = () => {
+  alertDialog.close();
+  location.hash = 'notification-settings';
+};
 
 
 providers();

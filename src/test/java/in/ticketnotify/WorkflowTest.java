@@ -25,6 +25,17 @@ class WorkflowTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired Booking booking;
 
+    @Test void demoSeparatesCurrentAndUpcomingMoviesAndFiltersLanguage() throws Exception {
+        mvc.perform(get("/api/catalog/movies").param("mode", "now").param("language", "ml"))
+            .andExpect(jsonPath("$.items.length()").value(1))
+            .andExpect(jsonPath("$.items[0].title").value("After the Monsoon"));
+        mvc.perform(get("/api/catalog/movies").param("mode", "upcoming").param("language", "ta"))
+            .andExpect(jsonPath("$.items.length()").value(1))
+            .andExpect(jsonPath("$.items[0].title").value("Signal at Dawn"));
+        mvc.perform(get("/api/catalog/places").param("kind", "theatre").param("lat", "91").param("lon", "76"))
+            .andExpect(jsonPath("$.status").value("UNAVAILABLE"));
+    }
+
     @Test void accountAndSimulationJourney() throws Exception {
         mvc.perform(get("/")).andExpect(status().isOk());
         mvc.perform(get("/index.html")).andExpect(status().isOk())
@@ -43,6 +54,7 @@ class WorkflowTest {
             "language","Hindi","screeningFormat","2D","channels",new String[]{});
         var mutable = new java.util.HashMap<String,Object>(payload);
         mutable.put("simulation", true);
+        mutable.put("seatType", "Recliner");
         String saved = mvc.perform(post("/api/alerts").session(owner).with(csrf()).contentType("application/json")
             .content(json.writeValueAsString(mutable))).andExpect(status().isCreated()).andReturn()
             .getResponse().getContentAsString();
@@ -53,7 +65,8 @@ class WorkflowTest {
         booking.poll();
         mvc.perform(get(showtimes).session(owner)).andExpect(status().isOk())
             .andExpect(jsonPath("$.source").value("DEMO"))
-            .andExpect(jsonPath("$.shows[0].availability").value("NOT_OPEN"));
+            .andExpect(jsonPath("$.shows[0].availability").value("NOT_OPEN"))
+            .andExpect(jsonPath("$.shows[0].seatTypes[0]").value("Recliner"));
         var stream = mvc.perform(get(showtimes + "/stream").session(owner))
             .andExpect(request().asyncStarted()).andReturn();
         assertThat(stream.getResponse().getContentAsString()).contains("event:showtimes", "NOT_OPEN");
@@ -82,6 +95,30 @@ class WorkflowTest {
         mvc.perform(get("/api/alerts").session(owner)).andExpect(jsonPath("$[0].active").value(false));
     }
 
+    @Test void numericEmailCodeHasAnAttemptLimitAndCanBeUsedOnce() throws Exception {
+        String email = "otp@example.test";
+        MockHttpSession session = register(email);
+        long id = jdbc.queryForObject("select id from accounts where email=?", Long.class, email);
+        String hash = new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder().encode("041827");
+        jdbc.update("""
+            insert into link_challenges(account_id,channel,code_hash,destination,expires_at)
+            values (?, 'EMAIL', ?, ?, ?)
+            """, id, hash, email, java.sql.Timestamp.from(Instant.now().plusSeconds(600)));
+        for (int attempt = 0; attempt < 5; attempt++)
+            confirmEmail(session, "000000", 400);
+        confirmEmail(session, "041827", 400);
+        jdbc.update("update link_challenges set attempts=0 where account_id=?", id);
+        confirmEmail(session, "041827", 204);
+        confirmEmail(session, "041827", 400);
+        mvc.perform(get("/api/me").session(session)).andExpect(jsonPath("$.emailVerified").value(true));
+    }
+
+    private void confirmEmail(MockHttpSession session, String code, int expected) throws Exception {
+        mvc.perform(post("/api/links/EMAIL/confirm").session(session).with(csrf())
+            .contentType("application/json").content(json.writeValueAsString(Map.of("code",code))))
+            .andExpect(status().is(expected));
+    }
+
     @Test void onlyApprovedPushDestinationsAreAccepted() {
         assertThat(Delivery.validateEndpoint("https://fcm.googleapis.com/fcm/send/example")).startsWith("https://");
         assertThatIllegalArgumentException().isThrownBy(() -> Delivery.validateEndpoint("https://fcm.googleapis.com@localhost/x"));
@@ -104,6 +141,11 @@ class WorkflowTest {
         assertThat(Booking.matches(alert, match, show)).isFalse();
         Showing wrongLanguage = new Showing("Simulator", "1", -1, "b", alert.showDate, alert.latest, "Tamil", "2D", Availability.OPEN, null);
         assertThat(Booking.matches(alert, wrongLanguage, show.minusSeconds(1))).isFalse();
+        alert.seatType = "Recliner";
+        assertThat(Booking.matches(alert, match, show.minusSeconds(1))).isFalse();
+        var recliner = new Showing("Simulator", "1", -1, "b", alert.showDate, alert.latest,
+            "Hindi", "2D", Availability.OPEN, null, java.util.Set.of("Recliner"));
+        assertThat(Booking.matches(alert, recliner, show.minusSeconds(1))).isTrue();
     }
 
     private MockHttpSession register(String email) throws Exception {

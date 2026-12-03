@@ -25,7 +25,7 @@ enum Availability {
 @Service
 class ShowtimeStore {
     record Card(String id, String provider, String theatre, LocalDate date, LocalTime time,
-                String language, String format, Availability availability, Instant updatedAt) {}
+                String language, String format, Availability availability, List<String> seatTypes, Instant updatedAt) {}
     record Snapshot(String source, long staleAfterSeconds, List<Card> shows) {}
 
     private final JdbcTemplate jdbc;
@@ -40,20 +40,21 @@ class ShowtimeStore {
     // The caller holds the alert row lock for the duration of this write.
     void record(long alertId, String key, Showing show, Instant checkedAt) {
         Timestamp updated = Timestamp.from(checkedAt);
+        String seats = String.join(",", new TreeSet<>(show.seatTypes()));
         int changed = jdbc.update("""
             update showtime_snapshots set provider=?, theatre=?, show_date=?, show_time=?,
-                language=?, screening_format=?, availability=?, updated_at=?
+                language=?, screening_format=?, availability=?, seat_types=?, updated_at=?
             where alert_id=? and event_key=? and updated_at<=?
             """, show.provider(), show.theatre(), show.date(), show.time(), show.language(),
-            show.format(), show.availability().name(), updated, alertId, key, updated);
+            show.format(), show.availability().name(), seats, updated, alertId, key, updated);
         if (changed == 0 && jdbc.queryForObject("""
             select count(*) from showtime_snapshots where alert_id=? and event_key=?
             """, Integer.class, alertId, key) == 0) {
             jdbc.update("""
                 insert into showtime_snapshots(alert_id,event_key,provider,theatre,show_date,show_time,
-                    language,screening_format,availability,updated_at) values (?,?,?,?,?,?,?,?,?,?)
+                    language,screening_format,availability,seat_types,updated_at) values (?,?,?,?,?,?,?,?,?,?,?)
                 """, alertId, key, show.provider(), show.theatre(), show.date(), show.time(), show.language(),
-                show.format(), show.availability().name(), updated);
+                show.format(), show.availability().name(), seats, updated);
         }
     }
 
@@ -67,6 +68,7 @@ class ShowtimeStore {
                 row.getString("theatre"), row.getObject("show_date", LocalDate.class),
                 row.getObject("show_time", LocalTime.class), row.getString("language"),
                 row.getString("screening_format"), Availability.valueOf(row.getString("availability")),
+                row.getString("seat_types").isBlank() ? List.of() : List.of(row.getString("seat_types").split(",")),
                 row.getTimestamp("updated_at").toInstant()),
             alert.id, now.toLocalDate(), now.toLocalDate(), now.toLocalTime());
         return new Snapshot(alert.simulation ? "DEMO" : cards.isEmpty() ? "UNAVAILABLE" : "LIVE", staleAfterSeconds, cards);

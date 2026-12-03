@@ -29,3 +29,7 @@ Docker and GitHub Actions configuration are included. The PostgreSQL test used a
 ## Showtime snapshots and live updates
 
 Java 21 verification covered Flyway V2, all four persisted demo states, SSE snapshot authentication, freshness metadata and one notification per theatre. Chrome verified both theatre cards moving from Not open to Open over SSE without a page reload. The in-app notifications remained available after closing the showtimes view.
+
+## Catalogue, cinema discovery and seat preferences
+
+Five Java 21 tests passed, including catalogue categories and language filtering, seat matching, six-digit OTP attempt limits and one-time use. Chrome verified Now Showing, Opening Soon, browser geolocation, typed cinema search, cinema carryover into the alert form, time slots, seat preferences, showtime cards and mobile width. The browser run used the demo catalogue and demo cinemas. The credential-backed paths require TMDB and Google Places access for live verification.

@@ -31,6 +31,7 @@ class Alert {
     public LocalTime latest;
     public String language;
     public String screeningFormat;
+    @Column(length = 20) public String seatType = "Any";
     public String channels;
     public boolean simulation;
     public boolean active;
@@ -44,7 +45,18 @@ interface Alerts extends JpaRepository<Alert, Long> {
 }
 
 record Showing(String provider, String id, long movieId, String theatre, LocalDate date,
-               LocalTime time, String language, String format, Availability availability, String bookingUrl) {}
+               LocalTime time, String language, String format, Availability availability, String bookingUrl, Set<String> seatTypes) {
+    Showing(String provider, String id, long movieId, String theatre, LocalDate date, LocalTime time,
+            String language, String format, Availability availability, String bookingUrl) {
+        this(provider, id, movieId, theatre, date, time, language, format, availability, bookingUrl, Set.of());
+    }
+
+    Showing {
+        seatTypes = Set.copyOf(seatTypes);
+        if (!Booking.SEAT_TYPES.containsAll(seatTypes) || seatTypes.contains("Any"))
+            throw new IllegalArgumentException("Unknown seat type");
+    }
+}
 
 interface BookingProvider {
     String name();
@@ -74,7 +86,8 @@ final class Simulator implements BookingProvider {
         return Arrays.stream(alert.theatres.split("\\|")).map(theatre -> new Showing(name(),
             alert.id + "/" + theatre + "/" + alert.showDate + "/" + time, alert.movieId, theatre,
             alert.showDate, time, alert.language.equals("Any") ? "Hindi" : alert.language,
-            alert.screeningFormat.equals("Any") ? "2D" : alert.screeningFormat, availability, null)).toList();
+            alert.screeningFormat.equals("Any") ? "2D" : alert.screeningFormat, availability, null,
+            alert.seatType.equals("Any") ? Set.of("Standard", "Premium") : Set.of(alert.seatType))).toList();
     }
 }
 
@@ -82,7 +95,8 @@ final class Simulator implements BookingProvider {
 class Booking {
     static final Set<String> LANGUAGES = Set.of("Any","Hindi","English","Tamil","Telugu","Malayalam",
         "Kannada","Bengali","Marathi","Gujarati","Punjabi","Odia","Assamese");
-    static final Set<String> FORMATS = Set.of("Any","2D","3D","IMAX","4DX","Dolby Cinema");
+    static final Set<String> FORMATS = Set.of("Any","2D","3D","IMAX","4DX","Dolby Cinema","Dolby Atmos");
+    static final Set<String> SEAT_TYPES = Set.of("Any","Standard","Premium","Recliner","Accessible");
     static final Set<String> CHANNELS = Set.of("EMAIL","TELEGRAM","SMS","PUSH");
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(Booking.class);
     final List<BookingProvider> providers;
@@ -109,7 +123,8 @@ class Booking {
     }
 
     static boolean matches(Alert alert, Showing show, Instant now) {
-        return show.availability().bookable() && fits(alert, show, now);
+        return show.availability().bookable() && fits(alert, show, now)
+            && (alert.seatType.equals("Any") || show.seatTypes().contains(alert.seatType));
     }
 
     private static boolean fits(Alert alert, Showing show, Instant now) {
@@ -153,7 +168,8 @@ class Booking {
                 Boolean.class, alert.id);
             if (!Boolean.TRUE.equals(active)) return;
             showtimes.record(alert.id, key, show, now);
-            if (!show.availability().bookable()) return;
+            if (!show.availability().bookable()
+                || !alert.seatType.equals("Any") && !show.seatTypes().contains(alert.seatType)) return;
             for (String channel : channels) {
                 if (jdbc.queryForObject("select count(*) from notifications where alert_id=? and event_key=? and channel=?",
                     Integer.class, alert.id, key, channel) != 0) continue;
@@ -193,7 +209,8 @@ class AlertApi {
                   @NotEmpty @Size(max=10) List<@NotBlank @Size(max=140) @Pattern(regexp="[^|]+") String> theatres,
                   @NotNull LocalDate showDate, @NotNull LocalTime earliest, @NotNull LocalTime latest,
                   @NotBlank String language, @NotBlank String screeningFormat,
-                  @NotNull @Size(max=4) Set<@NotBlank String> channels, boolean simulation) {}
+                  @NotNull @Size(max=4) Set<@NotBlank String> channels, boolean simulation,
+                  @Size(max=20) String seatType) {}
 
     @GetMapping("/api/providers") List<Map<String, String>> providers() { return booking.statuses(false); }
     @GetMapping("/api/admin") Map<String, Object> admin() {
@@ -218,7 +235,8 @@ class AlertApi {
             || input.earliest.isAfter(input.latest) || !Booking.LANGUAGES.contains(input.language)
             || !Booking.FORMATS.contains(input.screeningFormat) || !Booking.CHANNELS.containsAll(input.channels)
             || input.simulation && booking.providers.stream().noneMatch(Simulator.class::isInstance)
-            || !input.simulation && input.movieId < 0)
+            || !input.simulation && input.movieId < 0
+            || input.seatType != null && !Booking.SEAT_TYPES.contains(input.seatType))
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid alert preferences");
         Account account = account(user);
         if (input.channels.contains("EMAIL") && !account.emailVerified
@@ -237,6 +255,7 @@ class AlertApi {
         alert.latest = input.latest;
         alert.language = input.language;
         alert.screeningFormat = input.screeningFormat;
+        if (input.seatType != null) alert.seatType = input.seatType;
         alert.channels = String.join(",", input.channels);
         alert.simulation = input.simulation;
         alert.active = true;
