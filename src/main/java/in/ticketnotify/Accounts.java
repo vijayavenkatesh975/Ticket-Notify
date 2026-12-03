@@ -55,10 +55,11 @@ class SecurityConfiguration {
 
     @Bean SecurityFilterChain security(HttpSecurity http) throws Exception {
         return http.authorizeHttpRequests(rules -> rules
-                .requestMatchers("/", "/app.js", "/style.css", "/sw.js", "/error",
+                .requestMatchers("/", "/index.html", "/app.js", "/style.css", "/sw.js", "/error",
                     "/api/csrf", "/api/register", "/api/login", "/api/catalog/**", "/api/providers").permitAll()
                 .requestMatchers("/api/admin/**").hasRole("ADMIN")
                 .anyRequest().authenticated())
+            .requestCache(cache -> cache.disable())
             .formLogin(form -> form.loginProcessingUrl("/api/login").usernameParameter("email")
                 .successHandler((request, response, auth) -> response.setStatus(204))
                 .failureHandler((request, response, exception) -> response.sendError(401)))

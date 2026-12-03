@@ -27,6 +27,8 @@ class WorkflowTest {
 
     @Test void accountAndSimulationJourney() throws Exception {
         mvc.perform(get("/")).andExpect(status().isOk());
+        mvc.perform(get("/index.html")).andExpect(status().isOk())
+            .andExpect(content().string(org.hamcrest.Matchers.containsString("<title>TicketNotify")));
         mvc.perform(get("/api/catalog/movies")).andExpect(jsonPath("$.status").value("SIMULATED"));
         mvc.perform(get("/api/catalog/places").param("q","Kochi").param("kind","theatre"))
             .andExpect(jsonPath("$.items.length()").value(2));
