@@ -1,0 +1,38 @@
+name: Build and test
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: ticketnotify
+          POSTGRES_USER: ticketnotify
+          POSTGRES_PASSWORD: ci-only
+        options: >-
+          --health-cmd "pg_isready -U ticketnotify"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+        ports:
+          - 5432:5432
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - run: mvn --batch-mode verify
+      - name: Verify against PostgreSQL
+        run: mvn --batch-mode test
+        env:
+          SPRING_DATASOURCE_URL: jdbc:postgresql://localhost:5432/ticketnotify
+          SPRING_DATASOURCE_USERNAME: ticketnotify
+          SPRING_DATASOURCE_PASSWORD: ci-only
+      - run: node --check src/main/resources/static/app.js
+      - run: node --check src/main/resources/static/sw.js
+      - run: docker build -t ticketnotify:ci .
