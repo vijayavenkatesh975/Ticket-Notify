@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TicketNotify — Movie booking alerts</title><link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script>
+</head>
+<body>
+<header class="top"><div class="shell nav"><a class="brand" href="/"><span class="mark" aria-hidden="true">◉</span> Ticket<span>Notify</span></a><nav aria-label="Main"><a href="#discover">Discover</a><a href="#dashboard">My alerts</a></nav><button id="account" class="outline">Sign in</button></div></header>
+<main>
+<section class="hero" id="hero"><div class="shell hero-content"><p class="eyebrow">MOVIE BOOKING ALERTS ACROSS INDIA</p><h1>Be first in line<span>.</span></h1><p>Pick your film, theatres and preferred showtimes. We’ll let you know when a matching booking opens.</p><a class="button" href="#discover">Explore movies</a></div></section>
+<div class="shell">
+<section id="discover" class="section"><div class="section-head"><div><p class="eyebrow">THE MOVIE GUIDE</p><h2>Discover films</h2></div><form id="search" class="search"><label class="sr-only" for="query">Search movies</label><input id="query" name="q" type="search" maxlength="100" placeholder="Search for a movie"><button class="outline">Search</button></form></div>
+<div class="tabs" aria-label="Movie categories"><button data-mode="trending" aria-pressed="true">Trending</button><button data-mode="upcoming" aria-pressed="false">Upcoming in India</button><button data-mode="recent" aria-pressed="false">Recent India releases</button></div>
+<p id="catalog-status" class="muted" role="status"></p><div id="movies" class="movies"></div><p class="credit">This product uses the TMDB API but is not endorsed or certified by TMDB.</p></section>
+<section id="dashboard" class="section"><div class="section-head"><div><p class="eyebrow">YOUR WATCHLIST</p><h2>My alerts</h2></div><button id="refresh" class="outline" hidden>Refresh dashboard</button></div>
+<p id="signed-out" class="notice">Sign in to create alerts and see notification history.</p>
+<div id="signed-in" hidden><div id="alerts" class="stack"></div><h3>Notification history</h3><div id="history" class="stack"></div>
+<h3>Notification channels</h3><p class="muted">Link a channel to use it on new alerts. Every match also appears in your history.</p><div id="links" class="stack"></div><p id="link-status" role="status"></p></div></section>
+<section class="section"><h2>Booking providers</h2><p class="muted">Complete purchases on the provider’s official site.</p><div id="providers" class="providers"></div></section>
+<section class="section" id="admin" hidden><h2>Administration</h2><div id="admin-data" class="stack"></div></section>
+</div></main>
+<footer><div class="shell"><strong>TicketNotify</strong><span>Movie discovery and booking alerts for India</span></div></footer>
+
+<dialog id="auth-dialog"><form id="auth-form"><div class="dialog-head"><h2 id="auth-title">Sign in</h2><button type="button" class="close" aria-label="Close">×</button></div>
+<label>Email<input name="email" type="email" required maxlength="254" autocomplete="email"></label>
+<label>Password<input name="password" type="password" required maxlength="72" autocomplete="current-password"></label>
+<p id="auth-status" role="status"></p><button class="button" id="auth-submit">Sign in</button>
+<button type="button" class="text-button" id="auth-toggle">Create an account</button></form></dialog>
+
+<dialog id="alert-dialog"><form id="alert-form"><div class="dialog-head"><div><p class="eyebrow">BOOKING ALERT</p><h2 id="alert-title"></h2></div><button type="button" class="close" aria-label="Close">×</button></div>
+<div class="field-row"><label>City, locality or state<input id="location-search" maxlength="130" placeholder="e.g. Kochi, Kerala"></label><button type="button" class="outline" id="find-location">Find locations</button></div>
+<p id="location-status" class="muted" role="status"></p><label>Location<select id="location" required><option value="">Find and select a location</option></select></label>
+<fieldset><legend>Preferred theatres</legend><div id="theatres" class="checks">Select a location to find theatres.</div></fieldset>
+<div class="fields"><label>Show date (IST)<input name="showDate" type="date" required></label><label>From (IST)<input name="earliest" type="time" value="09:00" required></label><label>Until (IST)<input name="latest" type="time" value="23:00" required></label>
+<label>Language<select name="language"></select></label><label>Screening format<select name="screeningFormat"></select></label></div>
+<fieldset><legend>Also notify me via</legend><div id="channels" class="checks"></div></fieldset>
+<label id="simulation-label" class="check"><input type="checkbox" name="simulation"> Use simulated bookings</label>
+<p id="alert-status" role="status"></p><button class="button">Save alert</button></form></dialog>
+</body></html>

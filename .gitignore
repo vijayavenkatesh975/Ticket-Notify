@@ -1,0 +1,11 @@
+target/
+.tools/
+maven.zip
+.env
+.env.*
+!.env.example
+*.log
+.idea/
+.vscode/
+*.mv.db
+*.trace.db

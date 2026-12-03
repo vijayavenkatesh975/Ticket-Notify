@@ -1,0 +1,95 @@
+package in.ticketnotify;
+
+import java.time.*;
+import java.util.Map;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockHttpSession;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.web.servlet.MockMvc;
+import static org.assertj.core.api.Assertions.*;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+@SpringBootTest
+@AutoConfigureMockMvc
+@ActiveProfiles("demo")
+class WorkflowTest {
+    @Autowired MockMvc mvc;
+    @Autowired ObjectMapper json;
+    @Autowired JdbcTemplate jdbc;
+    @Autowired Booking booking;
+
+    @Test void accountAndSimulationJourney() throws Exception {
+        mvc.perform(get("/")).andExpect(status().isOk());
+        mvc.perform(get("/api/catalog/movies")).andExpect(jsonPath("$.status").value("SIMULATED"));
+        mvc.perform(get("/api/catalog/places").param("q","Kochi").param("kind","theatre"))
+            .andExpect(jsonPath("$.items.length()").value(2));
+        mvc.perform(get("/api/alerts")).andExpect(status().isUnauthorized());
+        mvc.perform(post("/api/register").contentType("application/json").content("{}"))
+            .andExpect(status().isForbidden());
+        MockHttpSession owner = register("owner@example.test");
+        MockHttpSession stranger = register("stranger@example.test");
+        var payload = Map.of("movieId", -1, "movieTitle", "After the Monsoon", "location", "Kochi, India",
+            "theatres", new String[]{"demo-central · Demo Central Cinema", "demo-north · Demo North Screens"},
+            "showDate", LocalDate.now(Catalog.INDIA).plusDays(1).toString(), "earliest","10:00","latest","22:00",
+            "language","Hindi","screeningFormat","2D","channels",new String[]{});
+        var mutable = new java.util.HashMap<String,Object>(payload);
+        mutable.put("simulation", true);
+        String saved = mvc.perform(post("/api/alerts").session(owner).with(csrf()).contentType("application/json")
+            .content(json.writeValueAsString(mutable))).andExpect(status().isCreated()).andReturn()
+            .getResponse().getContentAsString();
+        long id = json.readTree(saved).path("id").asLong();
+        mvc.perform(get("/api/admin").session(owner)).andExpect(status().isForbidden());
+        mvc.perform(delete("/api/alerts/" + id).session(stranger).with(csrf())).andExpect(status().isNotFound());
+        jdbc.update("update booking_alerts set created_at=? where id=?",
+            java.sql.Timestamp.from(Instant.now().minusSeconds(60)), id);
+        booking.poll();
+        booking.poll();
+        mvc.perform(get("/api/notifications").session(owner)).andExpect(status().isOk())
+            .andExpect(jsonPath("$.length()").value(2))
+            .andExpect(jsonPath("$[0].message").value(org.hamcrest.Matchers.startsWith("[SIMULATION]")));
+        mvc.perform(get("/api/notifications").session(stranger)).andExpect(jsonPath("$.length()").value(0));
+        mvc.perform(delete("/api/alerts/" + id).session(owner).with(csrf())).andExpect(status().isNoContent());
+        mvc.perform(get("/api/alerts").session(owner)).andExpect(jsonPath("$[0].active").value(false));
+    }
+
+    @Test void onlyApprovedPushDestinationsAreAccepted() {
+        assertThat(Delivery.validateEndpoint("https://fcm.googleapis.com/fcm/send/example")).startsWith("https://");
+        assertThatIllegalArgumentException().isThrownBy(() -> Delivery.validateEndpoint("https://fcm.googleapis.com@localhost/x"));
+        assertThatIllegalArgumentException().isThrownBy(() -> Delivery.validateEndpoint("https://fcm.googleapis.com:8443/x"));
+    }
+
+    @Test void simulatorUsesInclusiveTimeWindowAndRequiresFutureShow() {
+        Alert alert = new Alert();
+        alert.movieId = -1;
+        alert.simulation = true;
+        alert.showDate = LocalDate.of(2030, 1, 1);
+        alert.theatres = "a|b";
+        alert.earliest = LocalTime.of(12, 0);
+        alert.latest = LocalTime.of(14, 0);
+        alert.language = "Hindi";
+        alert.screeningFormat = "2D";
+        Showing match = new Showing("Simulator", "1", -1, "b", alert.showDate, alert.latest, "Hindi", "2D", true, null);
+        Instant show = alert.showDate.atTime(alert.latest).atZone(Catalog.INDIA).toInstant();
+        assertThat(Booking.matches(alert, match, show.minusSeconds(1))).isTrue();
+        assertThat(Booking.matches(alert, match, show)).isFalse();
+        Showing wrongLanguage = new Showing("Simulator", "1", -1, "b", alert.showDate, alert.latest, "Tamil", "2D", true, null);
+        assertThat(Booking.matches(alert, wrongLanguage, show.minusSeconds(1))).isFalse();
+    }
+
+    private MockHttpSession register(String email) throws Exception {
+        String password = "an-example-password-123";
+        mvc.perform(post("/api/register").with(csrf()).contentType("application/json")
+            .content(json.writeValueAsString(Map.of("email",email,"password",password))))
+            .andExpect(status().isCreated());
+        return (MockHttpSession) mvc.perform(post("/api/login").with(csrf())
+            .param("email",email).param("password",password)).andExpect(status().isNoContent())
+            .andReturn().getRequest().getSession(false);
+    }
+}
